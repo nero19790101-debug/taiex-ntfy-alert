@@ -1,4 +1,5 @@
 from datetime import datetime, timezone, timedelta
+import time
 import requests
 
 NTFY_TOPIC = "Wyl_tw_index_2728_a8x3"
@@ -53,10 +54,13 @@ def get_active_targets(year):
         return TARGETS_2028
     return TARGETS_2027
 
-def fetch_taiex():
+def fetch_from_twse():
     url = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=tse_t00.tw"
-    headers = {"User-Agent": "Mozilla/5.0"}
-    resp = requests.get(url, headers=headers, timeout=15)
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Referer": "https://mis.twse.com.tw/stock/fibest.jsp",
+    }
+    resp = requests.get(url, headers=headers, timeout=20)
     resp.raise_for_status()
     msg_array = resp.json().get("msgArray", [])
     if not msg_array:
@@ -65,6 +69,32 @@ def fetch_taiex():
     if not latest_price or latest_price == "-":
         latest_price = msg_array[0].get("y")
     return float(latest_price)
+
+def fetch_from_yahoo():
+    url = "https://query1.finance.yahoo.com/v8/finance/chart/%5ETWII?interval=1m&range=1d"
+    headers = {"User-Agent": "Mozilla/5.0"}
+    resp = requests.get(url, headers=headers, timeout=20)
+    resp.raise_for_status()
+    meta = resp.json()["chart"]["result"][0]["meta"]
+    price = meta.get("regularMarketPrice")
+    return float(price) if price else None
+
+def fetch_taiex():
+    for attempt in range(1, 4):
+        try:
+            val = fetch_from_twse()
+            if val:
+                return val
+        except Exception as e:
+            print(f"[證交所第 {attempt} 次嘗試失敗] {e}")
+            time.sleep(3)
+
+    print("切換至 Yahoo Finance 備援資料源...")
+    try:
+        return fetch_from_yahoo()
+    except Exception as e:
+        print(f"[備援資料源也失敗] {e}")
+        return None
 
 def send_phone_alert(title, message, priority="urgent"):
     requests.post(
@@ -87,7 +117,7 @@ def main():
     targets = get_active_targets(now_tw.year)
     index_val = fetch_taiex()
     if index_val is None:
-        print("查無加權指數資料")
+        print("本次所有資料源皆無法取得加權指數，略過本次檢查")
         return
 
     print(f"[{now_tw.strftime('%Y-%m-%d %H:%M:%S')} TST] 加權指數：{index_val}")
